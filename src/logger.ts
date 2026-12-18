@@ -33,11 +33,16 @@ export function initLogger(options?: { stream?: Writable }): void {
   mode = "file"
   logFilePath = envVal === "1" ? getDefaultLogPath() : envVal
 
-  const dir = dirname(logFilePath)
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true })
+  try {
+    const dir = dirname(logFilePath)
+    if (!existsSync(dir)) {
+      mkdirSync(dir, { recursive: true })
+    }
+    writeFileSync(logFilePath, "", "utf-8")
+  } catch {
+    // Diagnostics must never prevent OAuth hooks from being registered.
+    closeLogger()
   }
-  writeFileSync(logFilePath, "", "utf-8")
 }
 
 export function log(event: string, data?: Record<string, unknown>): void {
@@ -51,7 +56,13 @@ export function log(event: string, data?: Record<string, unknown>): void {
   const line = JSON.stringify(entry) + "\n"
 
   if (mode === "file" && logFilePath) {
-    appendFileSync(logFilePath, line, "utf-8")
+    try {
+      appendFileSync(logFilePath, line, "utf-8")
+    } catch {
+      // ENOSPC/EACCES during a request must not break auth or rotation.
+      // Stop retrying a broken sink until the next explicit initialization.
+      closeLogger()
+    }
   } else if (mode === "stream" && logStream) {
     logStream.write(line)
   }

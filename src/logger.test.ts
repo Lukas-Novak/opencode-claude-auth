@@ -1,6 +1,12 @@
 import assert from "node:assert/strict"
 import { describe, it, beforeEach, afterEach } from "node:test"
-import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs"
+import {
+  mkdtempSync,
+  readFileSync,
+  existsSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { PassThrough } from "node:stream"
@@ -39,6 +45,38 @@ describe("logger", () => {
   })
 
   describe("file mode", () => {
+    it("does not fail plugin initialization when the log path is unwritable", () => {
+      process.env.CLAUDE_AUTH_DEBUG = tmpDir
+      assert.doesNotThrow(() => initLogger())
+      assert.doesNotThrow(() => log("plugin_init"))
+    })
+
+    it(
+      "survives disk-full writes and disables the failed sink",
+      {
+        skip: process.platform !== "linux",
+      },
+      () => {
+        const logPath = join(tmpDir, "full.log")
+        process.env.CLAUDE_AUTH_DEBUG = logPath
+        initLogger()
+        rmSync(logPath)
+        symlinkSync("/dev/full", logPath)
+        assert.doesNotThrow(() => log("auth_loader_called"))
+        rmSync(logPath)
+        assert.doesNotThrow(() => log("fetch_response"))
+        assert.equal(existsSync(logPath), false)
+
+        // Explicit reinitialization recovers once storage is writable again.
+        initLogger()
+        log("recovered")
+        assert.equal(
+          JSON.parse(readFileSync(logPath, "utf8")).event,
+          "recovered",
+        )
+      },
+    )
+
     it("writes JSON lines to the specified path", () => {
       const logPath = join(tmpDir, "test.log")
       process.env.CLAUDE_AUTH_DEBUG = logPath
